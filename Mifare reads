@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mifare Card Converter</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #1a1a2e; color: #e0e0e0; font-family: 'Courier New', monospace; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .card { background: #16213e; border: 1px solid #0f3460; border-radius: 12px; padding: 32px; width: 100%; max-width: 520px; }
+  h1 { font-size: 1.1rem; color: #e94560; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 6px; }
+  .sub { font-size: 0.75rem; color: #666; margin-bottom: 28px; }
+  .status { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; padding: 10px 14px; border-radius: 6px; font-size: 0.8rem; background: #0f3460; border: 1px solid #1a4a7a; transition: all 0.3s; }
+  .status.ready { border-color: #2e7d32; background: #1b3a1c; }
+  .status.scanning { border-color: #e94560; background: #3a1a22; animation: pulse 0.5s ease-in-out; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #555; flex-shrink: 0; transition: background 0.3s; }
+  .status.ready .dot { background: #66bb6a; }
+  .status.scanning .dot { background: #e94560; }
+  @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.6; } }
+  label { font-size: 0.75rem; color: #888; letter-spacing: 1px; text-transform: uppercase; display: block; margin-bottom: 8px; }
+  input { width: 100%; background: #0f3460; border: 2px solid #1a4a7a; border-radius: 6px; padding: 12px 14px; color: #e0e0e0; font-family: 'Courier New', monospace; font-size: 1rem; outline: none; transition: border-color 0.2s; }
+  input:focus { border-color: #66bb6a; }
+  input.error { border-color: #ff4444; }
+  .hint { font-size: 0.7rem; color: #555; margin-top: 6px; }
+  button { margin-top: 16px; width: 100%; background: #e94560; border: none; border-radius: 6px; padding: 12px; color: #fff; font-family: 'Courier New', monospace; font-size: 0.9rem; letter-spacing: 1px; text-transform: uppercase; cursor: pointer; transition: background 0.2s; }
+  button:hover { background: #c73652; }
+  .result { margin-top: 24px; background: #0f3460; border-radius: 8px; padding: 20px; display: none; }
+  .result.show { display: block; }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #1a4a7a; }
+  .row:last-child { border-bottom: none; }
+  .row-label { font-size: 0.7rem; color: #888; text-transform: uppercase; letter-spacing: 1px; }
+  .row-value { font-size: 0.95rem; color: #4fc3f7; cursor: pointer; }
+  .row-value:hover { color: #81d4fa; }
+  .copy-hint { font-size: 0.65rem; color: #555; margin-top: 6px; text-align: right; }
+  .err-msg { margin-top: 10px; color: #ff6b6b; font-size: 0.8rem; display: none; }
+  .err-msg.show { display: block; }
+  .bytes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .byte-box { background: #1a4a7a; border-radius: 4px; padding: 4px 8px; font-size: 0.8rem; }
+  .arrow { color: #e94560; text-align: center; font-size: 0.8rem; margin: 8px 0; }
+  .copied { color: #66bb6a !important; }
+  .flash { animation: flashgreen 0.4s ease; }
+  @keyframes flashgreen { 0% { background: #1b3a1c; } 100% { background: #0f3460; } }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Mifare Byte Swap</h1>
+  <div class="sub">Converts between big-endian / little-endian card UID formats</div>
+  <div class="status ready" id="status">
+    <div class="dot"></div>
+    <span id="status-text">Ready — swipe card or type number below</span>
+  </div>
+  <label>Card Number (decimal)</label>
+  <input type="text" id="inp" placeholder="swipe card or type manually..." oninput="onInput()" autocomplete="off">
+  <div class="hint">Reader will type directly here. Or paste manually and press Enter.</div>
+  <div class="err-msg" id="err">Value must be 0 – 4294967295 (32-bit)</div>
+  <button onclick="convert()">Convert manually</button>
+  <div class="result" id="result">
+    <div class="row">
+      <span class="row-label">Input decimal</span>
+      <span class="row-value" id="r-dec-in" onclick="cp(this)"></span>
+    </div>
+    <div class="row">
+      <span class="row-label">Input hex</span>
+      <span class="row-value" id="r-hex-in" onclick="cp(this)"></span>
+    </div>
+    <div class="row" style="flex-direction:column; align-items:flex-start; gap:6px;">
+      <span class="row-label">Bytes (big-endian)</span>
+      <div class="bytes" id="r-bytes-in"></div>
+    </div>
+    <div class="arrow">↕ byte order reversed ↕</div>
+    <div class="row" style="flex-direction:column; align-items:flex-start; gap:6px;">
+      <span class="row-label">Bytes (little-endian)</span>
+      <div class="bytes" id="r-bytes-out"></div>
+    </div>
+    <div class="row">
+      <span class="row-label">Output hex</span>
+      <span class="row-value" id="r-hex-out" onclick="cp(this)"></span>
+    </div>
+    <div class="row">
+      <span class="row-label">Output decimal</span>
+      <span class="row-value" id="r-dec-out" onclick="cp(this)"></span>
+    </div>
+    <div class="copy-hint">tap any value to copy</div>
+  </div>
+</div>
+<script>
+const inp = document.getElementById('inp');
+const statusEl = document.getElementById('status');
+const statusText = document.getElementById('status-text');
+window.addEventListener('load', () => inp.focus());
+document.addEventListener('click', (e) => {
+  if (e.target.tagName !== 'BUTTON' && !e.target.classList.contains('row-value')) inp.focus();
+});
+let lastKeyTime = 0;
+let readerTimer = null;
+inp.addEventListener('keydown', (e) => {
+  const now = Date.now();
+  const gap = now - lastKeyTime;
+  lastKeyTime = now;
+  if (e.key === 'Enter') { convert(); return; }
+  if (gap < 50 && gap > 0) {
+    statusEl.className = 'status scanning';
+    statusText.textContent = 'Reading card...';
+    clearTimeout(readerTimer);
+    readerTimer = setTimeout(() => {
+      statusEl.className = 'status ready';
+      statusText.textContent = 'Ready — swipe card or type number below';
+    }, 500);
+  }
+});
+function onInput() {
+  document.getElementById('err').classList.remove('show');
+  inp.classList.remove('error');
+}
+function byteSwap32(n) {
+  return (((n & 0xFF) << 24) | (((n >> 8) & 0xFF) << 16) | (((n >> 16) & 0xFF) << 8) | ((n >> 24) & 0xFF)) >>> 0;
+}
+function toHex(n) {
+  return '0x' + n.toString(16).toUpperCase().padStart(8, '0');
+}
+function convert() {
+  const raw = inp.value.trim();
+  const n = parseInt(raw, 10);
+  const err = document.getElementById('err');
+  if (!raw || isNaN(n) || n < 0 || n > 4294967295) {
+    err.classList.add('show'); inp.classList.add('error');
+    document.getElementById('result').classList.remove('show'); return;
+  }
+  const swapped = byteSwap32(n);
+  const bytesIn = [], bytesOut = [];
+  for (let i = 3; i >= 0; i--) bytesIn.push((n >> (i*8)) & 0xFF);
+  for (let i = 3; i >= 0; i--) bytesOut.push((swapped >> (i*8)) & 0xFF);
+  document.getElementById('r-dec-in').textContent = n;
+  document.getElementById('r-hex-in').textContent = toHex(n);
+  document.getElementById('r-bytes-in').innerHTML = bytesIn.map(b => `<span class="byte-box">${b.toString(16).toUpperCase().padStart(2,'0')}</span>`).join('');
+  document.getElementById('r-bytes-out').innerHTML = bytesOut.map(b => `<span class="byte-box">${b.toString(16).toUpperCase().padStart(2,'0')}</span>`).join('');
+  document.getElementById('r-hex-out').textContent = toHex(swapped);
+  document.getElementById('r-dec-out').textContent = swapped;
+  const result = document.getElementById('result');
+  result.classList.add('show', 'flash');
+  setTimeout(() => result.classList.remove('flash'), 400);
+  setTimeout(() => { inp.value = ''; inp.focus(); statusEl.className = 'status ready'; statusText.textContent = 'Ready — swipe card or type number below'; }, 300);
+}
+function cp(el) {
+  navigator.clipboard.writeText(el.textContent).then(() => {
+    const orig = el.textContent;
+    el.classList.add('copied'); el.textContent = 'copied!';
+    setTimeout(() => { el.textContent = orig; el.classList.remove('copied'); }, 1000);
+  });
+}
+</script>
+</body>
+</html>
